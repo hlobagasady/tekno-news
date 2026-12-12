@@ -51,6 +51,7 @@ export interface ReaderProfile {
   email: string;
   name: string;
   avatar_url?: string;
+  cover_url?: string;
   isGuest: boolean;
   isAdmin: boolean;
 }

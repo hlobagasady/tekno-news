@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Image as ImageIcon, Save } from 'lucide-react';
+import { ArrowLeft, Image as ImageIcon, Save, Upload } from 'lucide-react';
 import { COVER_PRESETS } from '../../data/seedData';
 import { useNews } from '../../context/NewsContext';
 import type { ArticleStatus } from '../../types/news';
 import { estimateReadTime, slugify } from '../../utils/format';
+import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 
 export const AdminArticleEditorPage: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
@@ -33,6 +34,23 @@ export const AdminArticleEditorPage: React.FC = () => {
   const [tagsInput, setTagsInput] = useState(existing?.tags.join(', ') || 'Teknologi, Digital');
   const [saving, setSaving] = useState(false);
 
+  const handleCoverUpload = (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      window.alert('Pilih file gambar (JPG, PNG, WEBP, atau GIF).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      window.alert('Ukuran gambar maksimal 5 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setCoverImage(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   useEffect(() => {
     if (!slugTouched) {
       setSlug(slugify(title));
@@ -52,6 +70,18 @@ export const AdminArticleEditorPage: React.FC = () => {
         .map((t) => t.trim())
         .filter(Boolean);
 
+      let finalCoverImage = coverImage.trim() || COVER_PRESETS[0].url;
+      if (isSupabaseConfigured && supabase && finalCoverImage.startsWith('data:image/')) {
+        const imageBlob = await fetch(finalCoverImage).then((response) => response.blob());
+        const extension = imageBlob.type.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
+        const imagePath = `article-covers/${crypto.randomUUID()}.${extension}`;
+        const { error: uploadError } = await supabase.storage
+          .from('article-covers')
+          .upload(imagePath, imageBlob, { contentType: imageBlob.type, upsert: false });
+        if (uploadError) throw uploadError;
+        finalCoverImage = supabase.storage.from('article-covers').getPublicUrl(imagePath).data.publicUrl;
+      }
+
       await upsertArticle({
         id: existing?.id,
         title: title.trim(),
@@ -59,7 +89,7 @@ export const AdminArticleEditorPage: React.FC = () => {
         excerpt: excerpt.trim() || content.trim().slice(0, 160),
         content: content.trim(),
         category_slug: categorySlug,
-        cover_image: coverImage.trim() || COVER_PRESETS[0].url,
+        cover_image: finalCoverImage,
         author_name: authorName.trim() || 'Redaksi',
         author_role: authorRole.trim() || 'Redaksi TeknoNews',
         source_name: sourceName.trim() || 'TeknoNews Desk',
@@ -74,6 +104,8 @@ export const AdminArticleEditorPage: React.FC = () => {
       });
 
       navigate('/editorial-studio/articles');
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Gagal menyimpan artikel.');
     } finally {
       setSaving(false);
     }
@@ -258,6 +290,21 @@ export const AdminArticleEditorPage: React.FC = () => {
               placeholder="https://images.unsplash.com/..."
               className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs outline-none focus:border-[#EF3340]"
             />
+
+            <label
+              htmlFor="cover-image-upload"
+              className="w-full cursor-pointer rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-600 hover:border-[#EF3340] hover:text-[#EF3340] transition flex items-center justify-center gap-2"
+            >
+              <Upload className="w-4 h-4" /> Upload gambar sendiri
+              <input
+                id="cover-image-upload"
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(e) => handleCoverUpload(e.target.files?.[0])}
+              />
+            </label>
+            <p className="text-[10px] text-slate-400">Maksimal 5 MB. Gambar akan disimpan bersama data artikel.</p>
 
             <div>
               <p className="text-[11px] font-semibold text-slate-400 mb-1.5">Preset Cepat:</p>

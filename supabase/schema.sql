@@ -173,6 +173,91 @@ GRANT SELECT ON TABLE public.categories, public.articles, public.article_comment
 GRANT ALL ON TABLE public.categories, public.articles, public.user_bookmarks, public.article_comments, public.admin_users, public.source_logs TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated;
 
+-- Article cover images: public read, admin upload/update/delete.
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('article-covers', 'article-covers', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public can read article covers" ON storage.objects;
+CREATE POLICY "Public can read article covers"
+  ON storage.objects FOR SELECT
+  USING (bucket_id = 'article-covers');
+
+DROP POLICY IF EXISTS "Admins can upload article covers" ON storage.objects;
+CREATE POLICY "Admins can upload article covers"
+  ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'article-covers' AND public.is_admin());
+
+DROP POLICY IF EXISTS "Admins can update article covers" ON storage.objects;
+CREATE POLICY "Admins can update article covers"
+  ON storage.objects FOR UPDATE TO authenticated
+  USING (bucket_id = 'article-covers' AND public.is_admin())
+  WITH CHECK (bucket_id = 'article-covers' AND public.is_admin());
+
+DROP POLICY IF EXISTS "Admins can delete article covers" ON storage.objects;
+CREATE POLICY "Admins can delete article covers"
+  ON storage.objects FOR DELETE TO authenticated
+  USING (bucket_id = 'article-covers' AND public.is_admin());
+
+-- Reader avatars: public read, each authenticated reader manages only their own folder.
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('avatars', 'avatars', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public can read avatars" ON storage.objects;
+CREATE POLICY "Public can read avatars"
+  ON storage.objects FOR SELECT
+  USING (bucket_id = 'avatars');
+
+DROP POLICY IF EXISTS "Readers can upload own avatar" ON storage.objects;
+CREATE POLICY "Readers can upload own avatar"
+  ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = (select auth.uid()::text)
+  );
+
+DROP POLICY IF EXISTS "Readers can update own avatar" ON storage.objects;
+CREATE POLICY "Readers can update own avatar"
+  ON storage.objects FOR UPDATE TO authenticated
+  USING (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = (select auth.uid()::text)
+  )
+  WITH CHECK (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = (select auth.uid()::text)
+  );
+
+DROP POLICY IF EXISTS "Readers can delete own avatar" ON storage.objects;
+CREATE POLICY "Readers can delete own avatar"
+  ON storage.objects FOR DELETE TO authenticated
+  USING (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = (select auth.uid()::text)
+  );
+
+-- Profile cover images: public read, each authenticated reader manages own folder.
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('profile-covers', 'profile-covers', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public can read profile covers" ON storage.objects;
+CREATE POLICY "Public can read profile covers"
+  ON storage.objects FOR SELECT
+  USING (bucket_id = 'profile-covers');
+
+DROP POLICY IF EXISTS "Readers can upload profile covers" ON storage.objects;
+CREATE POLICY "Readers can upload profile covers"
+  ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'profile-covers');
+
+DROP POLICY IF EXISTS "Readers can update profile covers" ON storage.objects;
+CREATE POLICY "Readers can update profile covers"
+  ON storage.objects FOR UPDATE TO authenticated
+  USING (bucket_id = 'profile-covers')
+  WITH CHECK (bucket_id = 'profile-covers');
+
 -- Admin user management helpers. These expose only the fields needed by Editorial Studio.
 CREATE OR REPLACE FUNCTION public.admin_list_users()
 RETURNS TABLE (

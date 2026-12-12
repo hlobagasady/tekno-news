@@ -19,7 +19,7 @@ interface AuthContextValue {
   isSupabaseReady: boolean;
   signInReader: (email: string, password: string) => Promise<{ error: string | null }>;
   signUpReader: (email: string, password: string, fullName: string) => Promise<{ error: string | null }>;
-  updateReaderProfile: (name: string, avatarUrl: string) => Promise<{ error: string | null }>;
+  updateReaderProfile: (name: string, avatarUrl: string, coverUrl?: string) => Promise<{ error: string | null }>;
   updateReaderPassword: (password: string) => Promise<{ error: string | null }>;
   signInAdmin: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -87,9 +87,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(currentSession?.user ?? null);
 
       if (currentSession?.user) {
-        const adminFlag = await checkAdminRole(currentSession.user);
         if (!mounted) return;
-        setIsAdmin(adminFlag);
+        setIsAdmin(false);
         setIsGuestMode(false);
         setProfile({
           id: currentSession.user.id,
@@ -98,9 +97,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             (currentSession.user.user_metadata?.full_name as string | undefined) ||
             currentSession.user.email?.split('@')[0] ||
             'Pembaca',
-          avatar_url: currentSession.user.user_metadata?.avatar_url as string | undefined,
+          avatar_url:
+            typeof currentSession.user.user_metadata?.avatar_url === 'string' &&
+            currentSession.user.user_metadata.avatar_url.startsWith('https://')
+              ? currentSession.user.user_metadata.avatar_url
+              : undefined,
+          cover_url:
+            typeof currentSession.user.user_metadata?.cover_url === 'string' &&
+            currentSession.user.user_metadata.cover_url.startsWith('https://')
+              ? currentSession.user.user_metadata.cover_url
+              : undefined,
           isGuest: false,
-          isAdmin: adminFlag,
+          isAdmin: false,
         });
       } else {
         hydrateFromLocal();
@@ -110,28 +118,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     init();
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, newSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
       if (!mounted) return;
       setSession(newSession);
       setUser(newSession?.user ?? null);
 
       if (newSession?.user) {
-        const adminFlag = await checkAdminRole(newSession.user);
         if (!mounted) return;
-        setIsAdmin(adminFlag);
         setIsGuestMode(false);
-        setProfile({
-          id: newSession.user.id,
-          email: newSession.user.email ?? '',
-          name:
-            (newSession.user.user_metadata?.full_name as string | undefined) ||
-            newSession.user.email?.split('@')[0] ||
-            'Pembaca',
-          avatar_url: newSession.user.user_metadata?.avatar_url as string | undefined,
-          isGuest: false,
-          isAdmin: adminFlag,
+        setProfile((current) => {
+          const isSameUser = current?.id === newSession.user.id;
+          return {
+            id: newSession.user.id,
+            email: newSession.user.email ?? '',
+            name:
+              (newSession.user.user_metadata?.full_name as string | undefined) ||
+              newSession.user.email?.split('@')[0] ||
+              'Pembaca',
+            avatar_url:
+              typeof newSession.user.user_metadata?.avatar_url === 'string' &&
+              newSession.user.user_metadata.avatar_url.startsWith('https://')
+                ? newSession.user.user_metadata.avatar_url
+                : undefined,
+          cover_url:
+            typeof newSession.user.user_metadata?.cover_url === 'string' &&
+            newSession.user.user_metadata.cover_url.startsWith('https://')
+              ? newSession.user.user_metadata.cover_url
+              : undefined,
+            isGuest: false,
+            isAdmin: isSameUser ? current.isAdmin : false,
+          };
         });
       } else {
+        setIsAdmin(false);
         hydrateFromLocal();
       }
     });
@@ -141,6 +160,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       listener.subscription.unsubscribe();
     };
   }, [checkAdminRole, hydrateFromLocal]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !user?.id) {
+      if (!user) setIsAdmin(false);
+      return;
+    }
+
+    let active = true;
+    checkAdminRole(user).then((adminFlag) => {
+      if (!active) return;
+      setIsAdmin(adminFlag);
+      setProfile((current) => (current ? { ...current, isAdmin: adminFlag } : current));
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id, checkAdminRole]);
 
   const signInReader = async (email: string, password: string) => {
     if (!isSupabaseConfigured || !supabase) {
@@ -166,22 +203,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { error: error ? error.message : null };
   };
 
-  const updateReaderProfile = async (name: string, avatarUrl: string) => {
+  const updateReaderProfile = async (name: string, avatarUrl: string, coverUrl = '') => {
     if (!supabase || !user) {
       return { error: 'Anda harus login dengan akun pembaca.' };
+    }
+
+    const normalizedAvatarUrl = avatarUrl.trim();
+    const normalizedCoverUrl = coverUrl.trim();
+    if (normalizedAvatarUrl.startsWith('data:')) {
+      return { error: 'Foto profil harus diunggah ke penyimpanan, bukan disimpan sebagai Base64.' };
+    }
+    if (normalizedAvatarUrl && !normalizedAvatarUrl.startsWith('https://')) {
+      return { error: 'URL foto profil tidak valid.' };
+    }
+    if (normalizedCoverUrl.startsWith('data:')) {
+      return { error: 'Foto sampul harus diunggah ke penyimpanan, bukan disimpan sebagai Base64.' };
+    }
+    if (normalizedCoverUrl && !normalizedCoverUrl.startsWith('https://')) {
+      return { error: 'URL foto sampul tidak valid.' };
     }
 
     const { data, error } = await supabase.auth.updateUser({
       data: {
         full_name: name.trim(),
-        avatar_url: avatarUrl,
+        avatar_url: normalizedAvatarUrl,
+        cover_url: normalizedCoverUrl,
       },
     });
     if (error || !data.user) return { error: error?.message || 'Gagal memperbarui profil.' };
 
     setProfile((current) =>
       current
-        ? { ...current, name: name.trim() || current.name, avatar_url: avatarUrl }
+        ? {
+            ...current,
+            name: name.trim() || current.name,
+            avatar_url: normalizedAvatarUrl || undefined,
+            cover_url: normalizedCoverUrl || undefined,
+          }
         : current
     );
     return { error: null };
@@ -227,16 +285,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { error: error?.message || 'Gagal masuk ke studio redaksi.' };
     }
 
-    const verifiedAdmin = await checkAdminRole(data.user);
-    if (!verifiedAdmin) {
-      await supabase.auth.signOut();
-      return {
-        error:
-          'Akun ini tidak memiliki hak akses redaksi. Pastikan user_id sudah terdaftar di tabel admin_users.',
-      };
-    }
-
-    setIsAdmin(true);
     return { error: null };
   };
 

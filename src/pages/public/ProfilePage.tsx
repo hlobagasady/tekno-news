@@ -17,10 +17,12 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useNews } from '../../context/NewsContext';
 import { formatRelativeTime } from '../../utils/format';
+import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 
 export const ProfilePage: React.FC = () => {
   const {
     profile,
+    user,
     isSupabaseReady,
     signInReader,
     signUpReader,
@@ -39,7 +41,7 @@ export const ProfilePage: React.FC = () => {
     publishedArticles,
   } = useNews();
   const isReader = !!profile && !profile.isGuest;
-  const profileCover = publishedArticles[0]?.cover_image;
+  const profileCover = profile?.cover_url;
   const latestToday = useMemo(() => {
     const today = new Date().toDateString();
     return publishedArticles
@@ -56,6 +58,9 @@ export const ProfilePage: React.FC = () => {
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editAvatar, setEditAvatar] = useState('');
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [editCover, setEditCover] = useState('');
+  const [coverFile, setCoverFile] = useState<File | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
@@ -79,6 +84,9 @@ export const ProfilePage: React.FC = () => {
   const openProfileEditor = () => {
     setEditName(profile?.name || '');
     setEditAvatar(profile?.avatar_url || '');
+    setAvatarFile(null);
+    setEditCover(profile?.cover_url || '');
+    setCoverFile(null);
     setNewPassword('');
     setConfirmPassword('');
     setEditError(null);
@@ -88,13 +96,31 @@ export const ProfilePage: React.FC = () => {
   const handleAvatarFile = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (file.size > 1024 * 1024) {
-      setEditError('Ukuran foto maksimal 1 MB.');
+    if (!file.type.startsWith('image/')) {
+      setEditError('Pilih file gambar yang valid.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setEditAvatar(String(reader.result));
-    reader.readAsDataURL(file);
+    if (file.size > 2 * 1024 * 1024) {
+      setEditError('Ukuran foto maksimal 2 MB.');
+      return;
+    }
+    setAvatarFile(file);
+    setEditAvatar(URL.createObjectURL(file));
+  };
+
+  const handleCoverFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setEditError('Pilih file gambar sampul yang valid.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setEditError('Ukuran foto sampul maksimal 2 MB.');
+      return;
+    }
+    setCoverFile(file);
+    setEditCover(URL.createObjectURL(file));
   };
 
   const handleSaveProfile = async (event: React.FormEvent) => {
@@ -111,7 +137,49 @@ export const ProfilePage: React.FC = () => {
       setEditError('Password baru minimal 6 karakter.');
       return;
     }
-    const result = await updateReaderProfile(editName, editAvatar);
+    let avatarUrl = editAvatar;
+    if (avatarFile) {
+      if (!isSupabaseConfigured || !supabase || !user) {
+        setSavingProfile(false);
+        setEditError('Upload foto profil membutuhkan koneksi Supabase dan akun yang sudah login.');
+        return;
+      }
+      try {
+        const extension = avatarFile.name.split('.').pop()?.toLowerCase() || 'jpg';
+        const avatarPath = `${user.id}/${Date.now()}.${extension}`;
+        const { error: uploadError } = await supabase.storage
+          .from('avatars')
+          .upload(avatarPath, avatarFile, { upsert: true, contentType: avatarFile.type });
+        if (uploadError) throw uploadError;
+        avatarUrl = supabase.storage.from('avatars').getPublicUrl(avatarPath).data.publicUrl;
+      } catch (error) {
+        setSavingProfile(false);
+        setEditError(`Gagal mengunggah foto profil. Pastikan bucket "avatars" sudah dibuat. ${error instanceof Error ? error.message : ''}`.trim());
+        return;
+      }
+    }
+    let coverUrl = editCover;
+    if (coverFile) {
+      if (!isSupabaseConfigured || !supabase || !user) {
+        setSavingProfile(false);
+        setEditError('Upload foto sampul membutuhkan koneksi Supabase dan akun yang sudah login.');
+        return;
+      }
+      try {
+        const extension = coverFile.name.split('.').pop()?.toLowerCase() || 'jpg';
+        const coverPath = `${user.id}/cover-${Date.now()}.${extension}`;
+        const { error: uploadError } = await supabase.storage
+          .from('profile-covers')
+          .upload(coverPath, coverFile, { upsert: true, contentType: coverFile.type });
+        if (uploadError) throw uploadError;
+        coverUrl = supabase.storage.from('profile-covers').getPublicUrl(coverPath).data.publicUrl;
+      } catch (error) {
+        setSavingProfile(false);
+        setEditError(`Gagal mengunggah foto sampul. Pastikan bucket "profile-covers" sudah dibuat. ${error instanceof Error ? error.message : ''}`.trim());
+        return;
+      }
+    }
+    const result = await updateReaderProfile(editName, avatarUrl, coverUrl);
     if (result.error) {
       setSavingProfile(false);
       setEditError(result.error);
@@ -236,12 +304,10 @@ export const ProfilePage: React.FC = () => {
             darkMode ? 'bg-[#151D2F] border-slate-800' : 'bg-white border-slate-100 shadow-xs'
           }`}
         >
-          <div className="relative h-32 overflow-hidden rounded-t-[28px]">
+            <div className="relative h-32 overflow-hidden rounded-t-[28px] bg-[#1e8ee5]">
             {profileCover ? (
               <img src={profileCover} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full bg-gradient-to-br from-[#DCEBFA] via-[#EEF5FC] to-[#FDE2E4]" />
-            )}
+            ) : null}
             <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-white/10" />
             <button
               type="button"
@@ -490,6 +556,20 @@ export const ProfilePage: React.FC = () => {
               }`}
             />
             <p className="text-[10px] text-slate-400 mb-4">Format JPG, PNG, atau WebP. Maksimal 1 MB.</p>
+
+            <label className="block text-xs font-semibold mb-1.5">Foto sampul</label>
+            <div className="h-20 rounded-xl overflow-hidden bg-[#1e8ee5] mb-2">
+              {editCover && <img src={editCover} alt="Preview foto sampul" className="w-full h-full object-cover" />}
+            </div>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={handleCoverFile}
+              className={`w-full text-xs rounded-xl border p-2 mb-1 ${
+                darkMode ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-slate-500'
+              }`}
+            />
+            <p className="text-[10px] text-slate-400 mb-4">Default biru solid. Format JPG, PNG, atau WebP. Maksimal 2 MB.</p>
 
             <label className="block text-xs font-semibold mb-1.5">Password baru (opsional)</label>
             <input
