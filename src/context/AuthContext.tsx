@@ -20,6 +20,7 @@ interface AuthContextValue {
   signInReader: (email: string, password: string) => Promise<{ error: string | null }>;
   signUpReader: (email: string, password: string, fullName: string) => Promise<{ error: string | null }>;
   updateReaderProfile: (name: string, avatarUrl: string) => Promise<{ error: string | null }>;
+  updateReaderPassword: (password: string) => Promise<{ error: string | null }>;
   signInAdmin: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
 }
@@ -186,6 +187,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { error: null };
   };
 
+  const updateReaderPassword = async (password: string) => {
+    if (!supabase || !user) {
+      return { error: 'Anda harus login dengan akun pembaca.' };
+    }
+    const { error } = await supabase.auth.updateUser({ password });
+    return { error: error ? error.message : null };
+  };
+
   const signInAdmin = async (email: string, password: string) => {
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -256,6 +265,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInReader,
         signUpReader,
         updateReaderProfile,
+        updateReaderPassword,
         signInAdmin,
         signOut,
       }}

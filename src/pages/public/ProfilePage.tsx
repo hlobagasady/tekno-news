@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Cloud,
   CloudOff,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNews } from '../../context/NewsContext';
+import { formatRelativeTime } from '../../utils/format';
 
 export const ProfilePage: React.FC = () => {
   const {
@@ -23,6 +25,7 @@ export const ProfilePage: React.FC = () => {
     signInReader,
     signUpReader,
     updateReaderProfile,
+    updateReaderPassword,
     signOut,
   } = useAuth();
   const {
@@ -37,6 +40,12 @@ export const ProfilePage: React.FC = () => {
   } = useNews();
   const isReader = !!profile && !profile.isGuest;
   const profileCover = publishedArticles[0]?.cover_image;
+  const latestToday = useMemo(() => {
+    const today = new Date().toDateString();
+    return publishedArticles
+      .filter((article) => new Date(article.published_at).toDateString() === today)
+      .slice(0, 5);
+  }, [publishedArticles]);
 
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [fullName, setFullName] = useState('');
@@ -47,6 +56,8 @@ export const ProfilePage: React.FC = () => {
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editAvatar, setEditAvatar] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -68,6 +79,8 @@ export const ProfilePage: React.FC = () => {
   const openProfileEditor = () => {
     setEditName(profile?.name || '');
     setEditAvatar(profile?.avatar_url || '');
+    setNewPassword('');
+    setConfirmPassword('');
     setEditError(null);
     setEditOpen(true);
   };
@@ -88,12 +101,31 @@ export const ProfilePage: React.FC = () => {
     event.preventDefault();
     setSavingProfile(true);
     setEditError(null);
+    if (newPassword && newPassword !== confirmPassword) {
+      setSavingProfile(false);
+      setEditError('Konfirmasi password tidak cocok.');
+      return;
+    }
+    if (newPassword && newPassword.length < 6) {
+      setSavingProfile(false);
+      setEditError('Password baru minimal 6 karakter.');
+      return;
+    }
     const result = await updateReaderProfile(editName, editAvatar);
-    setSavingProfile(false);
     if (result.error) {
+      setSavingProfile(false);
       setEditError(result.error);
       return;
     }
+    if (newPassword) {
+      const passwordResult = await updateReaderPassword(newPassword);
+      if (passwordResult.error) {
+        setSavingProfile(false);
+        setEditError(passwordResult.error);
+        return;
+      }
+    }
+    setSavingProfile(false);
     setEditOpen(false);
   };
 
@@ -155,7 +187,7 @@ export const ProfilePage: React.FC = () => {
 
       {/* Sync Status Banner */}
       {isReader && <div
-        className="order-3"
+        className="order-4"
       ><div
         className={`rounded-2xl p-3.5 border flex items-center justify-between gap-3 ${
           darkMode ? 'bg-[#151D2F] border-slate-800' : 'bg-white border-slate-100'
@@ -237,7 +269,7 @@ export const ProfilePage: React.FC = () => {
               <p className="font-extrabold text-xl tracking-tight truncate">{profile.name}</p>
               <p className="text-xs text-slate-400 mt-1 truncate">{profile.email}</p>
               <p className="text-xs text-slate-400 leading-relaxed mt-2 max-w-[250px] mx-auto">
-                Pembaca TeknoNews yang mengikuti kabar teknologi dan bisnis digital.
+                Tetap terhubung, tetap relevan di era teknologi, AI, dan bisnis digital.
               </p>
             </div>
 
@@ -361,6 +393,52 @@ export const ProfilePage: React.FC = () => {
       )}
       </div>
 
+      {/* Latest news published today */}
+      <section className="order-3" aria-labelledby="latest-news-heading">
+        <div className="flex items-center justify-between mb-3">
+          <h2 id="latest-news-heading" className="text-base font-extrabold tracking-tight">
+            Berita Terkini
+          </h2>
+          <span className="text-[11px] text-slate-400">Hari ini</span>
+        </div>
+
+        {latestToday.length > 0 ? (
+          <div className="space-y-2.5">
+            {latestToday.map((article) => (
+              <Link
+                key={article.id}
+                to={`/article/${article.slug}`}
+                className={`flex items-center gap-3 rounded-2xl border p-2.5 transition ${
+                  darkMode
+                    ? 'bg-[#151D2F] border-slate-800 hover:border-slate-700'
+                    : 'bg-white border-slate-100 shadow-xs hover:shadow-sm'
+                }`}
+              >
+                <img
+                  src={article.cover_image}
+                  alt=""
+                  className="w-16 h-16 rounded-xl object-cover shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-bold leading-snug line-clamp-2">{article.title}</p>
+                  <p className="text-[11px] text-slate-400 mt-1 truncate">
+                    {article.source_name} • {formatRelativeTime(article.published_at)}
+                  </p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <div
+            className={`rounded-2xl border p-5 text-center text-xs text-slate-400 ${
+              darkMode ? 'bg-[#151D2F] border-slate-800' : 'bg-white border-slate-100 shadow-xs'
+            }`}
+          >
+            Belum ada berita yang terbit hari ini.
+          </div>
+        )}
+      </section>
+
       {editOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-5">
           <form
@@ -413,6 +491,30 @@ export const ProfilePage: React.FC = () => {
             />
             <p className="text-[10px] text-slate-400 mb-4">Format JPG, PNG, atau WebP. Maksimal 1 MB.</p>
 
+            <label className="block text-xs font-semibold mb-1.5">Password baru (opsional)</label>
+            <input
+              type="password"
+              minLength={6}
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              placeholder="Kosongkan jika tidak ingin mengganti"
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm border outline-none focus:border-[#1e8ee5] mb-3 ${
+                darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'
+              }`}
+            />
+
+            <label className="block text-xs font-semibold mb-1.5">Konfirmasi password baru</label>
+            <input
+              type="password"
+              minLength={6}
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              placeholder="Ulangi password baru"
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm border outline-none focus:border-[#1e8ee5] mb-4 ${
+                darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'
+              }`}
+            />
+
             {editError && <p className="text-xs text-red-500 mb-3">{editError}</p>}
             <button
               type="submit"
@@ -426,7 +528,7 @@ export const ProfilePage: React.FC = () => {
       )}
 
       {/* Footer Info */}
-      <p className="order-4 text-center text-[11px] text-slate-400 pt-2">
+      <p className="order-5 text-center text-[11px] text-slate-400 pt-2">
         TeknoNews PWA • Berita Teknologi &amp; Bisnis Digital
       </p>
     </div>
