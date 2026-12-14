@@ -3,6 +3,7 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { Home, Search, Bookmark, User } from 'lucide-react';
 import { useNews } from '../../context/NewsContext';
 import { useAuth } from '../../context/AuthContext';
+import { InstallAppModal } from './InstallAppModal';
 
 export const PublicLayout: React.FC = () => {
   const { darkMode, bookmarkedIds } = useNews();
@@ -81,6 +82,8 @@ export const PublicLayout: React.FC = () => {
             })}
           </div>
         </nav>
+
+        <InstallAppModal />
       </div>
     </div>
   );
