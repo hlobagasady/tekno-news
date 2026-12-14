@@ -10,6 +10,7 @@ const STORAGE_BOOKMARKS = 'teknonews_bookmarks_v1';
 const STORAGE_LIKES = 'teknonews_likes_v1';
 const STORAGE_FOLLOWED = 'teknonews_followed_v1';
 const STORAGE_THEME = 'teknonews_theme_v1';
+const STORAGE_READ_NOTIFICATIONS = 'teknonews_read_notifications_v1';
 
 interface NewsContextValue {
   articles: Article[];
@@ -18,6 +19,7 @@ interface NewsContextValue {
   bookmarkedIds: string[];
   likedIds: string[];
   followedSources: string[];
+  unreadNotifications: Article[];
   darkMode: boolean;
   syncStatus: SyncStatus;
   syncError: string | null;
@@ -25,6 +27,8 @@ interface NewsContextValue {
   toggleBookmark: (articleId: string) => Promise<boolean>;
   toggleLike: (articleId: string) => Promise<void>;
   toggleFollowSource: (sourceName: string) => void;
+  markNotificationRead: (articleId: string) => void;
+  clearNotifications: (articleIds?: string[]) => void;
   incrementView: (articleId: string) => void;
   upsertArticle: (article: Omit<Article, 'id' | 'created_at' | 'updated_at'> & { id?: string }) => Promise<Article>;
   deleteArticle: (articleId: string) => Promise<void>;
@@ -69,6 +73,9 @@ export const NewsProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     loadLocal(STORAGE_THEME, () => false)
   );
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() =>
+    loadLocal(STORAGE_READ_NOTIFICATIONS, () => [])
+  );
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -95,6 +102,10 @@ export const NewsProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     localStorage.setItem(STORAGE_THEME, JSON.stringify(darkMode));
   }, [darkMode]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_READ_NOTIFICATIONS, JSON.stringify(readNotificationIds.slice(-200)));
+  }, [readNotificationIds]);
 
   const refreshFromCloud = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) {
@@ -145,6 +156,58 @@ export const NewsProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     refreshFromCloud();
   }, [refreshFromCloud, isAdmin]);
+
+  // Sinkronisasi realtime & fokus tab agar berita & notifikasi baru selalu terupdate
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    let lastSyncAt = Date.now();
+    const syncIfStale = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSyncAt > 20_000) {
+        lastSyncAt = Date.now();
+        refreshFromCloud();
+      }
+    };
+
+    const channel = supabase
+      .channel('public-articles-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'articles' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedId = (payload.old as { id?: string } | null)?.id;
+            if (deletedId) {
+              setArticles((prev) => prev.filter((a) => a.id !== deletedId));
+            }
+            return;
+          }
+
+          const incoming = payload.new as Article | null;
+          if (!incoming?.id) return;
+
+          setArticles((prev) => {
+            const exists = prev.some((a) => a.id === incoming.id);
+            if (exists) {
+              return prev.map((a) => (a.id === incoming.id ? incoming : a));
+            }
+            return [incoming, ...prev];
+          });
+        }
+      )
+      .subscribe();
+
+    window.addEventListener('focus', syncIfStale);
+    document.addEventListener('visibilitychange', syncIfStale);
+    const pollTimer = window.setInterval(syncIfStale, 60_000);
+
+    return () => {
+      window.removeEventListener('focus', syncIfStale);
+      document.removeEventListener('visibilitychange', syncIfStale);
+      window.clearInterval(pollTimer);
+      supabase?.removeChannel(channel);
+    };
+  }, [refreshFromCloud]);
 
   const toggleDarkMode = () => setDarkMode((prev) => !prev);
 
@@ -258,6 +321,33 @@ export const NewsProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const { error } = await supabase.from('articles').upsert(record, { onConflict: 'id' });
         if (error) throw error;
         setSyncStatus('synced');
+
+        const isNewlyPublished =
+          record.status === 'published' && (!existing || existing.status !== 'published');
+        if (isNewlyPublished) {
+          const { data: sessionData } = await supabase.auth.getSession();
+          const accessToken = sessionData.session?.access_token;
+          if (accessToken) {
+            fetch('/api/notify-subscribers', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${accessToken}`,
+              },
+              body: JSON.stringify({
+                articleId: record.id,
+                title: record.title,
+                excerpt: record.excerpt,
+                slug: record.slug,
+                coverImage: record.cover_image,
+                categorySlug: record.category_slug,
+                sourceName: record.source_name,
+              }),
+            }).catch(() => {
+              // Non-blocking: kegagalan kirim email tidak menggagalkan simpan artikel
+            });
+          }
+        }
       } catch (err) {
         setSyncStatus('error');
         setSyncError(err instanceof Error ? err.message : 'Gagal menyimpan artikel ke Supabase');
@@ -347,6 +437,26 @@ export const NewsProvider: React.FC<{ children: React.ReactNode }> = ({ children
     .filter((a) => a.status === 'published')
     .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
 
+  const unreadNotifications = publishedArticles
+    .slice(0, 20)
+    .filter((a) => !readNotificationIds.includes(a.id));
+
+  const markNotificationRead = useCallback((articleId: string) => {
+    setReadNotificationIds((prev) => (prev.includes(articleId) ? prev : [...prev, articleId]));
+  }, []);
+
+  const clearNotifications = useCallback(
+    (articleIds?: string[]) => {
+      const targetIds = articleIds ?? unreadNotifications.map((a) => a.id);
+      if (targetIds.length === 0) return;
+      setReadNotificationIds((prev) => {
+        const merged = new Set([...prev, ...targetIds]);
+        return Array.from(merged).slice(-200);
+      });
+    },
+    [unreadNotifications]
+  );
+
   return (
     <NewsContext.Provider
       value={{
@@ -356,6 +466,7 @@ export const NewsProvider: React.FC<{ children: React.ReactNode }> = ({ children
         bookmarkedIds,
         likedIds,
         followedSources,
+        unreadNotifications,
         darkMode,
         syncStatus,
         syncError,
@@ -363,6 +474,8 @@ export const NewsProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toggleBookmark,
         toggleLike,
         toggleFollowSource,
+        markNotificationRead,
+        clearNotifications,
         incrementView,
         upsertArticle,
         deleteArticle,

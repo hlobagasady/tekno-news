@@ -1,16 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bookmark, Copy, Download, Flame, Heart, Instagram, MessageCircle, PenSquare, Search, Send, Star, Trash2, X } from 'lucide-react';
+import { Bookmark, ChevronLeft, ChevronRight, Copy, Download, Flame, Heart, Instagram, MessageCircle, PenSquare, Search, Send, Star, Trash2, X } from 'lucide-react';
 import { useNews } from '../../context/NewsContext';
 import type { Article, ArticleStatus } from '../../types/news';
 import { formatNumber, formatRelativeTime } from '../../utils/format';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+
+const ADMIN_PAGE_SIZE = 10;
 
 export const AdminArticlesPage: React.FC = () => {
   const { articles, categories, upsertArticle, deleteArticle } = useNews();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ArticleStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [currentPage, setCurrentPage] = useState(1);
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
   const [instagramArticle, setInstagramArticle] = useState<Article | null>(null);
   const [instagramSlide, setInstagramSlide] = useState(0);
@@ -46,6 +49,31 @@ export const AdminArticlesPage: React.FC = () => {
       })
       .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
   }, [articles, search, statusFilter, categoryFilter]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, statusFilter, categoryFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ADMIN_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedArticles = useMemo(
+    () => filtered.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE),
+    [filtered, safePage]
+  );
+
+  const pageNumbers = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages: Array<number | 'ellipsis'> = [1];
+    if (safePage > 3) pages.push('ellipsis');
+    const start = Math.max(2, safePage - 1);
+    const end = Math.min(totalPages - 1, safePage + 1);
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (safePage < totalPages - 2) pages.push('ellipsis');
+    pages.push(totalPages);
+    return pages;
+  }, [safePage, totalPages]);
 
   const getCategoryName = (slug: string) =>
     categories.find((c) => c.slug === slug)?.name || slug;
@@ -258,14 +286,14 @@ export const AdminArticlesPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filtered.length === 0 ? (
+              {paginatedArticles.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-slate-400">
                     Tidak ada artikel yang cocok dengan filter.
                   </td>
                 </tr>
               ) : (
-                filtered.map((article) => (
+                paginatedArticles.map((article) => (
                   <tr key={article.id} className="hover:bg-slate-50/60 transition">
                     <td className="py-4 px-6 max-w-md">
                       <div className="flex items-center gap-3.5">
@@ -383,6 +411,66 @@ export const AdminArticlesPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Bar */}
+        {filtered.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/50 text-xs text-slate-500">
+            <p>
+              Menampilkan{' '}
+              <span className="font-bold text-slate-700">
+                {(safePage - 1) * ADMIN_PAGE_SIZE + 1}–{Math.min(safePage * ADMIN_PAGE_SIZE, filtered.length)}
+              </span>{' '}
+              dari <span className="font-bold text-slate-700">{filtered.length}</span> artikel
+            </p>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={safePage === 1}
+                  aria-label="Halaman sebelumnya"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  Prev
+                </button>
+
+                {pageNumbers.map((item, idx) =>
+                  item === 'ellipsis' ? (
+                    <span key={`ellipsis-${idx}`} className="px-1.5 text-slate-400">
+                      ...
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setCurrentPage(item)}
+                      className={`min-w-8 h-8 px-2 rounded-lg font-bold transition ${
+                        item === safePage
+                          ? 'bg-[#141928] text-white shadow-xs'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={safePage === totalPages}
+                  aria-label="Halaman berikutnya"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition"
+                >
+                  Next
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {instagramArticle && (

@@ -23,9 +23,11 @@ export const SearchPage: React.FC = () => {
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
+  const isDefaultView = !query.trim() && selectedCategory === 'all';
+
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return publishedArticles.filter((article) => {
+    const filtered = publishedArticles.filter((article) => {
       const matchCat = selectedCategory === 'all' || article.category_slug === selectedCategory;
       if (!matchCat) return false;
       if (!q) return true;
@@ -36,7 +38,8 @@ export const SearchPage: React.FC = () => {
         article.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [publishedArticles, query, selectedCategory]);
+    return isDefaultView ? filtered.slice(0, 10) : filtered;
+  }, [publishedArticles, query, selectedCategory, isDefaultView]);
 
   const getCategoryName = (slug: string) =>
     categories.find((c) => c.slug === slug)?.name || slug;
@@ -133,7 +136,9 @@ export const SearchPage: React.FC = () => {
 
       {/* Results */}
       <p className="text-xs text-slate-400 mb-3">
-        Menampilkan <span className="font-semibold text-slate-600 dark:text-slate-300">{results.length}</span> berita
+        Menampilkan{' '}
+        <span className="font-semibold text-slate-600 dark:text-slate-300">{results.length}</span>{' '}
+        {isDefaultView ? 'berita terakhir' : 'berita'}
       </p>
 
       <div className="space-y-3">

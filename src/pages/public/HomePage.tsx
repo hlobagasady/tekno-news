@@ -1,13 +1,24 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, Bookmark, ChevronLeft, ChevronRight, Flame, X } from 'lucide-react';
+import { Bell, Bookmark, CheckCheck, ChevronLeft, ChevronRight, Flame, Loader2, X } from 'lucide-react';
 import { BrandLogo } from '../../components/BrandLogo';
 import { useNews } from '../../context/NewsContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatRelativeTime } from '../../utils/format';
 
+const FEED_PAGE_SIZE = 6;
+
 export const HomePage: React.FC = () => {
-  const { publishedArticles, categories, bookmarkedIds, toggleBookmark, darkMode } = useNews();
+  const {
+    publishedArticles,
+    categories,
+    bookmarkedIds,
+    unreadNotifications,
+    markNotificationRead,
+    clearNotifications,
+    toggleBookmark,
+    darkMode,
+  } = useNews();
   const { profile } = useAuth();
   const navigate = useNavigate();
   const isReader = !!profile && !profile.isGuest;
@@ -22,16 +33,20 @@ export const HomePage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [heroIndex, setHeroIndex] = useState(0);
   const [showBreakingSheet, setShowBreakingSheet] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(FEED_PAGE_SIZE);
+  const [animatedFromIndex, setAnimatedFromIndex] = useState(0);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(FEED_PAGE_SIZE);
+    setAnimatedFromIndex(0);
+  }, [selectedCategory]);
 
   const featuredArticles = useMemo(() => {
     const featured = publishedArticles.filter((a) => a.is_featured);
     return featured.length > 0 ? featured : publishedArticles.slice(0, 3);
   }, [publishedArticles]);
-
-  const breakingArticles = useMemo(
-    () => publishedArticles.filter((a) => a.is_breaking),
-    [publishedArticles]
-  );
 
   const activeHero = featuredArticles[heroIndex % Math.max(1, featuredArticles.length)];
 
@@ -39,6 +54,47 @@ export const HomePage: React.FC = () => {
     if (selectedCategory === 'all') return publishedArticles;
     return publishedArticles.filter((a) => a.category_slug === selectedCategory);
   }, [publishedArticles, selectedCategory]);
+
+  const visibleFeedArticles = useMemo(
+    () => feedArticles.slice(0, visibleCount),
+    [feedArticles, visibleCount]
+  );
+
+  const remainingCount = Math.max(0, feedArticles.length - visibleFeedArticles.length);
+
+  const handleLoadMore = useCallback(() => {
+    if (isLoadingMore || remainingCount === 0) return;
+    setIsLoadingMore(true);
+    window.setTimeout(() => {
+      setAnimatedFromIndex(visibleCount);
+      setVisibleCount((prev) => prev + FEED_PAGE_SIZE);
+      setIsLoadingMore(false);
+    }, 350);
+  }, [isLoadingMore, remainingCount, visibleCount]);
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || remainingCount === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          handleLoadMore();
+        }
+      },
+      { rootMargin: '120px 0px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [handleLoadMore, remainingCount]);
+
+  const handleCloseNotifications = () => {
+    if (unreadNotifications.length > 0) {
+      clearNotifications(unreadNotifications.map((item) => item.id));
+    }
+    setShowBreakingSheet(false);
+  };
 
   const getCategoryName = (slug: string) =>
     categories.find((c) => c.slug === slug)?.name || slug;
@@ -65,7 +121,7 @@ export const HomePage: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowBreakingSheet(true)}
-          aria-label="Berita Terkini"
+          aria-label="Notifikasi Berita Baru"
           className={`relative w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
             darkMode
               ? 'bg-slate-800/80 text-slate-200 hover:bg-slate-700'
@@ -73,8 +129,10 @@ export const HomePage: React.FC = () => {
           }`}
         >
           <Bell className="w-[19px] h-[19px]" />
-          {breakingArticles.length > 0 && (
-            <span className="absolute top-2 right-2.5 w-2 h-2 rounded-full bg-[#e4c150] ring-2 ring-white" />
+          {unreadNotifications.length > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#e4c150] text-[#141928] text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white dark:ring-[#101624]">
+              {unreadNotifications.length > 9 ? '9+' : unreadNotifications.length}
+            </span>
           )}
         </button>
       </header>
@@ -248,12 +306,20 @@ export const HomePage: React.FC = () => {
             <p className="text-sm font-medium">Belum ada berita di kategori ini.</p>
           </div>
         ) : (
-          feedArticles.map((article) => {
+          visibleFeedArticles.map((article, idx) => {
                     const isSaved = visibleBookmarkedIds.includes(article.id);
+                    const isNewlyLoaded = idx >= animatedFromIndex;
             return (
               <article
                 key={article.id}
+                style={
+                  isNewlyLoaded
+                    ? { animationDelay: `${(idx - animatedFromIndex) * 55}ms` }
+                    : undefined
+                }
                 className={`group rounded-2xl p-3 flex items-center gap-3.5 transition-all border ${
+                  isNewlyLoaded ? 'animate-fade-in-up' : ''
+                } ${
                   darkMode
                     ? 'bg-[#151D2F] border-slate-800/80 hover:border-slate-700'
                     : 'bg-white border-slate-100 shadow-[0_2px_12px_rgba(15,23,42,0.03)] hover:shadow-md'
@@ -318,17 +384,64 @@ export const HomePage: React.FC = () => {
             );
           })
         )}
+
+        {/* Loading Shimmer Preview during Load More */}
+        {isLoadingMore && (
+          <div className="space-y-3.5" aria-hidden="true">
+            {[0, 1].map((skeletonIdx) => (
+              <div
+                key={skeletonIdx}
+                className={`rounded-2xl p-3 flex items-center gap-3.5 border animate-pulse ${
+                  darkMode ? 'bg-[#151D2F] border-slate-800/80' : 'bg-white border-slate-100'
+                }`}
+              >
+                <div
+                  className={`w-[86px] h-[86px] rounded-xl shrink-0 ${
+                    darkMode ? 'bg-slate-800' : 'bg-slate-200'
+                  }`}
+                />
+                <div className="flex-1 space-y-2.5">
+                  <div className={`h-3 w-24 rounded ${darkMode ? 'bg-slate-800' : 'bg-slate-200'}`} />
+                  <div className={`h-4 w-full rounded ${darkMode ? 'bg-slate-800' : 'bg-slate-200'}`} />
+                  <div className={`h-3 w-1/2 rounded ${darkMode ? 'bg-slate-800' : 'bg-slate-200'}`} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Auto Load More Sentinel */}
+        {remainingCount > 0 && (
+          <div ref={loadMoreRef} className="py-3 flex items-center justify-center">
+            {isLoadingMore ? (
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#1e8ee5]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Memuat berita lainnya...</span>
+              </div>
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                Gulir ke bawah untuk memuat {remainingCount} berita lainnya
+              </span>
+            )}
+          </div>
+        )}
+
+        {feedArticles.length > FEED_PAGE_SIZE && remainingCount === 0 && !isLoadingMore && (
+          <p className="text-center text-[11px] text-slate-400 pt-1">
+            Semua {feedArticles.length} berita sudah ditampilkan.
+          </p>
+        )}
       </section>
 
-      {/* Breaking News Notification Sheet */}
+      {/* Breaking & New Articles Notification Sheet */}
       {showBreakingSheet && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-4"
-          onClick={() => setShowBreakingSheet(false)}
+          onClick={handleCloseNotifications}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-[400px] rounded-3xl p-5 shadow-2xl border ${
+            className={`w-full max-w-[400px] rounded-3xl p-5 shadow-2xl border animate-fade-in-up ${
               darkMode
                 ? 'bg-[#151D2F] border-slate-800 text-slate-100'
                 : 'bg-white border-slate-100 text-[#141928]'
@@ -336,29 +449,49 @@ export const HomePage: React.FC = () => {
           >
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#e4c150] animate-pulse" />
-                <h3 className="font-bold text-base">Kabar Terkini</h3>
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    unreadNotifications.length > 0 ? 'bg-[#e4c150] animate-pulse' : 'bg-slate-400'
+                  }`}
+                />
+                <h3 className="font-bold text-base">Notifikasi Berita</h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowBreakingSheet(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {unreadNotifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => clearNotifications(unreadNotifications.map((item) => item.id))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#1e8ee5] hover:bg-[#1e8ee5]/10 transition"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    Bersihkan
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCloseNotifications}
+                  aria-label="Tutup notifikasi"
+                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            {breakingArticles.length === 0 ? (
-              <p className="text-sm text-slate-500 py-4 text-center">
-                Belum ada notifikasi breaking news saat ini.
+            {unreadNotifications.length === 0 ? (
+              <p className="text-sm text-slate-500 py-6 text-center">
+                Semua notifikasi sudah dibaca. Belum ada berita baru.
               </p>
             ) : (
               <div className="space-y-3 max-h-[60vh] overflow-y-auto">
-                {breakingArticles.map((item) => (
+                {unreadNotifications.map((item) => (
                   <Link
                     key={item.id}
                     to={`/article/${item.slug}`}
-                    onClick={() => setShowBreakingSheet(false)}
+                    onClick={() => {
+                      markNotificationRead(item.id);
+                      setShowBreakingSheet(false);
+                    }}
                     className={`block p-3 rounded-2xl border transition ${
                       darkMode
                         ? 'bg-slate-900/60 border-slate-800 hover:border-[#1e8ee5]/50'
@@ -366,7 +499,11 @@ export const HomePage: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between text-[11px] mb-1">
-                      <span className="font-bold text-[#e4c150] uppercase">Breaking</span>
+                      {item.is_breaking ? (
+                        <span className="font-bold text-[#e4c150] uppercase">Breaking</span>
+                      ) : (
+                        <span className="font-bold text-[#1e8ee5] uppercase">Berita Baru</span>
+                      )}
                       <span className="text-slate-400">{formatRelativeTime(item.published_at)}</span>
                     </div>
                     <p className="text-sm font-bold leading-snug line-clamp-2">{item.title}</p>

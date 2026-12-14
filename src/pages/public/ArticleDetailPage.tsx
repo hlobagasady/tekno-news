@@ -174,6 +174,15 @@ export const ArticleDetailPage: React.FC = () => {
 
   const paragraphs = article.content.split(/\n\s*\n/).filter(Boolean);
 
+  const handleBack = () => {
+    const historyIdx = (window.history.state as { idx?: number } | null)?.idx;
+    if (typeof historyIdx === 'number' && historyIdx > 0) {
+      navigate(-1);
+    } else {
+      navigate('/');
+    }
+  };
+
   return (
     <div
       className={`min-h-dvh ${
@@ -198,7 +207,7 @@ export const ArticleDetailPage: React.FC = () => {
           <div className="absolute top-0 inset-x-0 flex items-center justify-between p-4">
             <button
               type="button"
-              onClick={() => navigate(-1)}
+              onClick={handleBack}
               aria-label="Kembali"
               className="w-10 h-10 rounded-full bg-black/35 backdrop-blur-md text-white flex items-center justify-center hover:bg-black/55 transition"
             >
